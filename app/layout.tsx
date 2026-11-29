@@ -7,14 +7,14 @@ const SITE_URL = "https://www.pollandsee.com";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: "Poll & See",
+  title: "Poll & See | Create free polls and see what people think",
   description:
     "Create polls in seconds. Vote instantly. See what people really think.",
   icons: {
     icon: "/favicon.ico",
   },
   openGraph: {
-    title: "Poll & See",
+    title: "Poll & See | Create free polls and see what people think",
     description:
       "Create polls in seconds. Vote instantly. See what people really think.",
     url: SITE_URL,
