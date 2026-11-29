@@ -215,6 +215,20 @@ function setCachedPollBundle(bundle: PollBundle) {
   }
 }
 
+// Refresh only polls still displayed. Do not resurrect skipped cards or drop
+// follow-on cards added after this refresh began.
+function mergeRefreshedPolls(current: PollBundle[], refreshed: PollBundle[]) {
+  return current.map((item) => {
+    const incoming = refreshed.find((candidate) => candidate.poll.id === item.poll.id);
+    if (!incoming) return item;
+    const voteCounts = { ...incoming.voteCounts };
+    for (const [id, count] of Object.entries(item.voteCounts)) {
+      voteCounts[Number(id)] = Math.max(voteCounts[Number(id)] || 0, count);
+    }
+    return { ...incoming, voteCounts };
+  });
+}
+
 function getInlineSubscribeVoteCount() {
   if (typeof window === "undefined") return 0;
   const raw = sessionStorage.getItem(INLINE_SUBSCRIBE_VOTE_COUNT_KEY);
@@ -334,9 +348,20 @@ async function submitVote(pollId: number, optionId: number) {
 
   const data = await response.json();
 
-  if (!response.ok) {
-    throw new Error(data.error || "Vote failed");
+  if (!response.ok || data.ok !== true || data.counted === false) {
+    throw new Error(data.error || (data.counted === false
+      ? "Your vote could not be counted. Please try again later."
+      : "Vote failed"));
   }
+  const snapshot: VoteCounts = {};
+  if (data.voteCounts && typeof data.voteCounts === "object") {
+    for (const [id, value] of Object.entries(data.voteCounts)) {
+      if (Number.isInteger(Number(id)) && typeof value === "number" && Number.isInteger(value) && value >= 0) {
+        snapshot[Number(id)] = value;
+      }
+    }
+  }
+  return snapshot;
 }
 
 async function getSelectedRegion(): Promise<"UK" | "US" | "All"> {
@@ -759,6 +784,7 @@ function PollCard({
   badgeLabel,
     showGoToAllPolls,
   onVoteComplete,
+  onVoteAccepted,
   onSkipPoll,
   onSkipCategory,
   isFollowOnPoll,
@@ -768,6 +794,7 @@ function PollCard({
   badgeLabel: BadgeLabel | null;
   showGoToAllPolls: boolean;
   onVoteComplete: (pollId: number, category: string) => void;
+  onVoteAccepted: (pollId: number, counts: VoteCounts) => void;
   onSkipPoll: (pollId: number) => void;
   onSkipCategory: (pollId: number, category: string) => void;
   isFollowOnPoll: boolean;
@@ -777,6 +804,12 @@ function PollCard({
   const [counts, setCounts] = useState<VoteCounts>(bundle.voteCounts);
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState<string>("");
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  // A stale refresh must never erase a vote acknowledged in this card.
+  const acceptedFloorRef = useRef<VoteCounts>({});
+  const countsRef = useRef(counts);
+  countsRef.current = counts;
   const [shareButtonText, setShareButtonText] = useState("Share");
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [shareMenuDirection, setShareMenuDirection] = useState<"up" | "down">("up");
@@ -795,8 +828,12 @@ function PollCard({
     setSelected(selectedLocally);
 
     setCounts(() => {
-  return bundle.voteCounts;
-});
+      const next = { ...bundle.voteCounts };
+      for (const [id, floor] of Object.entries(acceptedFloorRef.current)) {
+        next[Number(id)] = Math.max(next[Number(id)] || 0, floor);
+      }
+      return next;
+    });
 
     setError("");
     setShareButtonText("Share");
@@ -899,81 +936,45 @@ const file = await buildShareResultsImageFile({
   };
 
 const handleVote = async (optionId: number) => {
+  // Ref closes the same-render double-tap window before React rerenders.
+  if (submittingRef.current || voted) return;
   const cooldownError = canVoteNow(bundle.poll.id);
   if (cooldownError) {
     setError(cooldownError);
     return;
   }
 
-  if (voted) {
-    setSelected(optionId);
-    return;
-  }
-
+  submittingRef.current = true;
+  setSubmitting(true);
   setError("");
-
-  const previousCounts = counts;
-  const previousSelected = selected;
-  const previousVoted = voted;
-
-  setVoted(true);
-  setSelected(optionId);
-
-  setCounts(() => {
-    const base = { ...bundle.voteCounts };
-    base[optionId] = (base[optionId] || 0) + 1;
-    return base;
-  });
-
-  markPollVotedLocally(bundle.poll.id, optionId);
+  const acceptedFloor = (countsRef.current[optionId] || 0) + 1;
 
   try {
-    await submitVote(bundle.poll.id, optionId);
-    recordVoteClient(bundle.poll.id);
-    onVoteComplete(bundle.poll.id, bundle.poll.category);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not submit vote.";
-    const lower = message.toLowerCase();
-
-    if (lower.includes("already voted")) {
-      markPollVotedLocally(bundle.poll.id, optionId);
-      setError("");
-      setVoted(true);
-      setSelected(optionId);
-      onVoteComplete(bundle.poll.id, bundle.poll.category);
-      return;
-    }
-
-    const hiddenErrors = [
-      "too many votes from this network",
-      "too many votes from this network on this poll",
-      "too many votes",
-      "network limit",
-    ];
-
-    const shouldHide = hiddenErrors.some((e) =>
-      lower.includes(e)
+    const snapshot = await submitVote(bundle.poll.id, optionId);
+    const acceptedCounts = { ...countsRef.current, ...snapshot };
+    acceptedCounts[optionId] = Math.max(acceptedCounts[optionId] || 0, acceptedFloor);
+    acceptedFloorRef.current[optionId] = Math.max(
+      acceptedFloorRef.current[optionId] || 0, acceptedCounts[optionId]
     );
-
-    if (shouldHide) {
+    setCounts(acceptedCounts);
+    onVoteAccepted(bundle.poll.id, acceptedCounts);
+    // Commit selected tick and results together, only after server acceptance.
+    setSelected(optionId);
+    setVoted(true);
+    try {
       markPollVotedLocally(bundle.poll.id, optionId);
-      setError("");
-      setVoted(true);
-      setSelected(optionId);
-      onVoteComplete(bundle.poll.id, bundle.poll.category);
-      return;
+      recordVoteClient(bundle.poll.id);
+    } catch {
+      // Storage unavailable must not undo a vote the server has accepted.
     }
-
-    localStorage.removeItem(getPollVotedKey(bundle.poll.id));
-    localStorage.removeItem(getPollSelectedOldKey(bundle.poll.id));
-    localStorage.removeItem(getPollSelectedNewKey(bundle.poll.id));
-
-    setCounts(previousCounts);
-    setSelected(previousSelected);
-    setVoted(previousVoted);
-
-    setError(message);
+  } catch (err) {
+    setError(err instanceof Error ? err.message : "Could not submit vote.");
+    return;
+  } finally {
+    submittingRef.current = false;
+    setSubmitting(false);
   }
+  onVoteComplete(bundle.poll.id, bundle.poll.category);
 };
 
   return (
@@ -1021,6 +1022,8 @@ const handleVote = async (optionId: number) => {
             <button
               key={option.id}
               onClick={() => handleVote(option.id)}
+              disabled={submitting}
+              aria-busy={submitting}
               className={
                 option.image_url
                   ? "cursor-pointer overflow-hidden rounded-xl bg-gray-700 text-left text-white transition hover:bg-gray-600 md:max-w-[480px]"
@@ -1042,7 +1045,8 @@ const handleVote = async (optionId: number) => {
               <div className="px-4 py-3.5">{option.option_text}</div>
             </button>
           ))}
-          {error ? <p className="text-sm text-red-300">{error}</p> : null}
+          {submitting ? <p role="status" className="text-sm text-gray-300">Saving your vote...</p> : null}
+          {error ? <p role="alert" className="text-sm text-red-300">{error}</p> : null}
 
           <div className="flex items-start justify-between pt-1">
             {isFollowOnPoll ? (
@@ -1178,6 +1182,7 @@ const sponsorByPollContainerRef = useRef<Record<number, HTMLDivElement | null>>(
 
   useEffect(() => {
     pollsRef.current = polls;
+    polls.forEach(setCachedPollBundle);
   }, [polls]);
   useEffect(() => {
     const loadRegion = async () => {
@@ -1302,7 +1307,8 @@ const [recentVotesResult, optionTotalsResult] = await Promise.all([
 
           options.forEach((option) => {
             const serverCount = option.vote_count || 0;
-            const currentCount = bundle.voteCounts[option.id] || 0;
+            const latest = pollsRef.current.find((item) => item.poll.id === bundle.poll.id);
+            const currentCount = latest?.voteCounts[option.id] || bundle.voteCounts[option.id] || 0;
             voteCounts[option.id] = Math.max(serverCount, currentCount);
           });
 
@@ -1312,12 +1318,11 @@ const [recentVotesResult, optionTotalsResult] = await Promise.all([
             voteCounts,
           };
 
-          setCachedPollBundle(nextBundle);
           return nextBundle;
         })
       );
 
-      setPolls(refreshed);
+      setPolls((current) => mergeRefreshedPolls(current, refreshed));
     } catch {
     }
   };
@@ -1524,10 +1529,13 @@ const [recentVotesResult, optionTotalsResult] = await Promise.all([
       voteCounts: counts,
     };
 
-const safeBundle = {
-  ...bundle,
-  voteCounts: { ...bundle.voteCounts },
-};
+const cached = getCachedPollBundle(pollSlug);
+const cachedCounts = cached?.poll.id === bundle.poll.id ? cached.voteCounts : {};
+const voteCounts = { ...bundle.voteCounts };
+for (const [id, count] of Object.entries(cachedCounts)) {
+  voteCounts[Number(id)] = Math.max(voteCounts[Number(id)] || 0, count);
+}
+const safeBundle = { ...bundle, voteCounts };
 
 setCachedPollBundle(safeBundle);
 return safeBundle;
@@ -1739,7 +1747,10 @@ const unseen = pollList.filter(
             const next = preloadedQueueRef.current.shift();
 
             if (next && !hasLocalVote(next.poll.id)) {
-              setPolls([firstBundle, next]);
+              setPolls((current) => {
+                const first = current.find((item) => item.poll.id === firstBundle.poll.id) || firstBundle;
+                return [first, next];
+              });
               setShowEndOfFeed(false);
               return;
             }
@@ -1932,6 +1943,19 @@ previousPollCountRef.current = polls.length;
                 bundle={bundle}
                 badgeLabel={badgeLabel}
                 showGoToAllPolls={true}
+                onVoteAccepted={(pollId, acceptedCounts) => {
+                  const merge = (current: PollBundle[]) => current.map((item) => {
+                    if (item.poll.id !== pollId) return item;
+                    const voteCounts = { ...item.voteCounts };
+                    for (const [id, count] of Object.entries(acceptedCounts)) {
+                      voteCounts[Number(id)] = Math.max(voteCounts[Number(id)] || 0, count);
+                    }
+                    return { ...item, voteCounts };
+                  });
+                  // Update ref synchronously so a refresh already in flight sees acceptance.
+                  pollsRef.current = merge(pollsRef.current);
+                  setPolls((current) => merge(current));
+                }}
 onVoteComplete={(pollId, category) => {
   void getSelectedRegion()
     .then((selectedRegion) => loadActiveSponsor(category, selectedRegion))

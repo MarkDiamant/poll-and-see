@@ -142,7 +142,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ok: true });
+    // The insert succeeded. A snapshot read failure must not turn that into a
+    // retryable error (which could create another vote).
+    let voteCounts: Record<number, number> = {};
+    try {
+      const { data: updatedOptions } = await supabaseAdmin
+        .from("poll_options")
+        .select("id, vote_count")
+        .eq("poll_id", pollId);
+      voteCounts = Object.fromEntries(
+        (updatedOptions || []).map((option) => [option.id, option.vote_count || 0])
+      );
+    } catch {
+      // Acceptance is final even if refreshing its displayed totals fails.
+    }
+    return NextResponse.json({ ok: true, counted: true, voteCounts });
   } catch {
     return NextResponse.json(
       { error: "Could not submit vote." },
