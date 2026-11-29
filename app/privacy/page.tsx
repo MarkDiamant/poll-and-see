@@ -1,3 +1,14 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Privacy Policy | Poll & See",
+  description:
+    "How Poll & See handles privacy. We do not sell subscriber data or personal information.",
+  alternates: {
+    canonical: "https://www.pollandsee.com/privacy",
+  },
+};
+
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
 

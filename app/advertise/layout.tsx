@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Poll & See Advertising",
   description: "Put your business inside the conversation.",
+  alternates: {
+    canonical: "https://www.pollandsee.com/advertise",
+  },
   openGraph: {
     title: "Poll & See Advertising",
     description: "Put your business inside the conversation.",

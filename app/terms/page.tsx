@@ -1,3 +1,14 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Terms of Use | Poll & See",
+  description:
+    "Terms of use for Poll & See.",
+  alternates: {
+    canonical: "https://www.pollandsee.com/terms",
+  },
+};
+
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
 

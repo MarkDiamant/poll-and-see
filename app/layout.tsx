@@ -7,14 +7,14 @@ const SITE_URL = "https://www.pollandsee.com";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: "Poll & See | Create free polls and see what people think",
+  title: "Poll & See",
   description:
     "Create polls in seconds. Vote instantly. See what people really think.",
   icons: {
     icon: "/favicon.ico",
   },
   openGraph: {
-    title: "Poll & See | Create free polls and see what people think",
+    title: "Poll & See",
     description:
       "Create polls in seconds. Vote instantly. See what people really think.",
     url: SITE_URL,
@@ -38,6 +38,28 @@ export const metadata: Metadata = {
   },
 };
 
+const websiteJsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://www.pollandsee.com/#organization",
+      name: "Poll & See",
+      url: "https://www.pollandsee.com/",
+      logo: "https://www.pollandsee.com/logo.png",
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://www.pollandsee.com/#website",
+      name: "Poll & See",
+      url: "https://www.pollandsee.com/",
+      description:
+        "Create polls in seconds. Vote instantly. See what people really think.",
+      publisher: { "@id": "https://www.pollandsee.com/#organization" },
+    },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -45,7 +67,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>
+      <body><script defer src="/diamant-portfolio-preview-v2.js" />
+  <script
+    type="application/ld+json"
+    dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+  />
   {children}
   <Analytics />
 </body>
