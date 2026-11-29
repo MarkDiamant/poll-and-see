@@ -1,3 +1,14 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Contact Poll & See",
+  description:
+    "For general enquiries, feedback or partnerships, and help embedding a poll on your website.",
+  alternates: {
+    canonical: "https://www.pollandsee.com/contact",
+  },
+};
+
 import Link from "next/link";
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
