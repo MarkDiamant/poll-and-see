@@ -1,4 +1,6 @@
 User-agent: *
 Disallow: /api/
+Disallow: /admin
+Disallow: /embed/
 
 Sitemap: https://www.pollandsee.com/sitemap.xml
