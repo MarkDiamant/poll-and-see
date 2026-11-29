@@ -1,3 +1,14 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Poll Guidelines | Poll & See",
+  description:
+    "Poll guidelines for Poll & See: keep polls respectful, clear and suitable for a wide audience.",
+  alternates: {
+    canonical: "https://www.pollandsee.com/guidelines",
+  },
+};
+
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
 
