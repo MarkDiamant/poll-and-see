@@ -35,6 +35,33 @@ function hashQuestion(question: string) {
   return hash.toString(36);
 }
 
+// The background is a 327KB static asset. Fetching and decoding it on every
+// render dominates the cold path, so cache it as a data URL per edge instance
+// and let the fetch overlap the poll query. On failure the promise resets and
+// the plain URL is used, which makes satori fetch it directly as before.
+let bgDataUrlPromise: Promise<string> | null = null;
+
+function getBackgroundDataUrl(requestUrl: string): Promise<string> {
+  if (!bgDataUrlPromise) {
+    const fallbackUrl = new URL("/og-bg.png", requestUrl).toString();
+    bgDataUrlPromise = (async () => {
+      const res = await fetch(fallbackUrl);
+      if (!res.ok) throw new Error(`og-bg fetch failed: ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      let bin = "";
+      const CHUNK = 0x8000;
+      for (let i = 0; i < bytes.length; i += CHUNK) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+      }
+      return `data:image/png;base64,${btoa(bin)}`;
+    })().catch(() => {
+      bgDataUrlPromise = null;
+      return fallbackUrl;
+    });
+  }
+  return bgDataUrlPromise;
+}
+
 function getFontSize(question: string) {
   const length = question.length;
   if (length <= 30) return 110;
@@ -100,7 +127,7 @@ function getGradientColour(index: number, total: number) {
   return colours[colourIndex];
 }
 
-function renderOgImage(question: string, requestUrl: string) {
+function renderOgImage(question: string, backgroundSrc: string) {
   const lines = splitQuestion(question);
   const fontSize = getFontSize(question);
   const flattenedWords = lines.flat();
@@ -118,7 +145,7 @@ function renderOgImage(question: string, requestUrl: string) {
         }}
       >
 <img
-  src={new URL("/og-bg.png", requestUrl).toString()}
+  src={backgroundSrc}
   width="1200"
   height="630"
   style={{
@@ -219,6 +246,9 @@ export async function GET(
 
   const supabase = getSupabaseServerClient();
 
+// Start the background load immediately so it overlaps the poll query.
+const backgroundPromise = getBackgroundDataUrl(request.url);
+
 const { data, error } = await supabase
   .from("polls")
   .select("id, question, slug, og_image_url")
@@ -250,7 +280,7 @@ const question = error
       });
     }
 
-    const png = await renderOgImage(question, request.url).arrayBuffer();
+    const png = await renderOgImage(question, await backgroundPromise).arrayBuffer();
 
     let stored = false;
 
@@ -285,7 +315,7 @@ const question = error
     });
   }
 
-  const rendered = renderOgImage(question, request.url);
+  const rendered = renderOgImage(question, await backgroundPromise);
   rendered.headers.set("Cache-Control", ERROR_CACHE_CONTROL);
   rendered.headers.set("X-Robots-Tag", "noindex");
   return rendered;
