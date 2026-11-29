@@ -29,7 +29,7 @@ const slug = rawSlug.replace(/^\/+/, "");
 
   const { data } = await supabase
     .from("polls")
-    .select("question")
+    .select("question, og_image_url")
     .eq("slug", cleanSlug)
     .maybeSingle();
 
@@ -40,7 +40,10 @@ const title = data?.question
 const description = "Vote on this poll and see what others think. Anonymous and instant results.";
 
 const encodedSlug = encodeURIComponent(cleanSlug);
-const imageUrl = `${SITE_URL}/api/og/${encodedSlug}.png`;
+// Prefer the pre-rendered static image (fast for share crawlers on the very
+// first share); the dynamic route renders and stores it lazily when missing.
+const imageUrl =
+  data?.og_image_url || `${SITE_URL}/api/og/${encodedSlug}.png`;
 
 return {
   metadataBase: new URL(SITE_URL),
