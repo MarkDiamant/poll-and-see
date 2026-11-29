@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
 import ActivityIndicator from "@/components/ActivityIndicator";
+import { fetchAllListedPolls as fetchAllListedPollsFrom } from "@/lib/listedPolls";
 
 type Poll = {
   id: number;
@@ -281,6 +282,8 @@ function LiveVoteCounter({ value }: { value: number }) {
   );
 }
 
+const fetchAllListedPolls = () => fetchAllListedPollsFrom<Poll>(supabase as unknown as Parameters<typeof fetchAllListedPollsFrom>[0]);
+
 export default function HomeClient() {
   const [polls, setPolls] = useState<Poll[]>([]);
   const [totalPollCount, setTotalPollCount] = useState(0);
@@ -466,12 +469,7 @@ let last24Total = 0;
 
     try {
           const [pollsResult, totalPollCountResult] = await Promise.all([
-                supabase
-          .from("polls")
-          .select("id, question, description, category, region, slug, featured, is_private, is_publicly_listed, created_at, published_at")
-          .eq("is_private", false)
-          .eq("is_publicly_listed", true)
-.order("published_at", { ascending: false, nullsFirst: false }),
+                fetchAllListedPolls(),
         supabase
           .from("site_stats")
           .select("total_polls")
@@ -694,14 +692,7 @@ useEffect(() => {
 
   const refreshForRegionChange = async () => {
     try {
-      const { data, error } = await supabase
-        .from("polls")
-        .select(
-          "id, question, description, category, region, slug, featured, is_private, is_publicly_listed, created_at, published_at"
-        )
-        .eq("is_private", false)
-        .eq("is_publicly_listed", true)
-        .order("published_at", { ascending: false, nullsFirst: false });
+      const { data, error } = await fetchAllListedPolls();
 
       if (error) {
         console.error("Could not refresh polls after region change", error);
