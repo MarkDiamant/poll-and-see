@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  prepareOgImage,
+  retryOgPreparationAfterResponse,
+} from "@/lib/og-prepare";
+
+function getAppBaseUrl() {
+  return process.env.APP_BASE_URL || "https://www.pollandsee.com";
+}
 
 type SubmissionUpdatePayload = {
   question?: string;
@@ -297,7 +305,21 @@ export async function PATCH(
       }
     }
 
-    return NextResponse.json({ submission: data });
+    // Keep the linked poll's OG image in step with question or slug edits.
+    let ogReady: boolean | null = null;
+    if (typedSubmission.poll_id && ("question" in body || "slug" in body)) {
+      const warmSlug =
+        typeof pollUpdates.slug === "string" && pollUpdates.slug
+          ? pollUpdates.slug
+          : data.slug;
+      ogReady = await prepareOgImage(getAppBaseUrl(), warmSlug);
+      if (!ogReady) retryOgPreparationAfterResponse(getAppBaseUrl(), warmSlug);
+    }
+
+    return NextResponse.json({
+      submission: data,
+      ...(ogReady === null ? {} : { ogReady }),
+    });
   } catch {
     return NextResponse.json({ error: "Could not update submission." }, { status: 500 });
   }
