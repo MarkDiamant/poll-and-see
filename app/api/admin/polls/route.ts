@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fetchAllById, loadAdminInventory } from "@/lib/adminInventory";
+import {
+  prepareOgImage,
+  retryOgPreparationAfterResponse,
+} from "@/lib/og-prepare";
+
+function getAppBaseUrl() {
+  return process.env.APP_BASE_URL || "https://www.pollandsee.com";
+}
 
 function getAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -68,6 +76,8 @@ export async function POST(request: NextRequest) {
     if (pollError || !poll) return NextResponse.json({ error: "Could not create poll." }, { status: 500 });
     const { error: optionError } = await supabaseAdmin.from("poll_options").insert(options.map((opt:string) => ({ poll_id: poll.id, option_text: opt })));
     if (optionError) return NextResponse.json({ error: "Options failed." }, { status: 500 });
-    return NextResponse.json({ success: true });
+    const ogReady = await prepareOgImage(getAppBaseUrl(), poll.slug);
+    if (!ogReady) retryOgPreparationAfterResponse(getAppBaseUrl(), poll.slug);
+    return NextResponse.json({ success: true, ogReady });
   } catch { return NextResponse.json({ error: "Could not create poll." }, { status: 500 }); }
 }
