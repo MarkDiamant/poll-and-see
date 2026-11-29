@@ -1,11 +1,16 @@
 import { ImageResponse } from "next/og";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
 export const runtime = "edge";
-export const revalidate = 2592000; // 30 days
+export const dynamic = "force-dynamic";
 
-const SITE_URL = "https://www.pollandsee.com";
+const OG_BUCKET = "og-images";
+// Stored images are served from Supabase's CDN. This route only redirects to
+// them, so a short cache keeps edits fresh without a render per request.
+const REDIRECT_CACHE_CONTROL =
+  "public, max-age=300, s-maxage=300, stale-while-revalidate=600";
+const ERROR_CACHE_CONTROL = "public, max-age=60";
 
 function getSupabaseServerClient() {
   return createClient(
@@ -18,6 +23,16 @@ function getSupabaseServerClient() {
       },
     }
   );
+}
+
+// Versioning by question text means an edited question produces a new stored
+// file, so cached previews refresh instead of going stale.
+function hashQuestion(question: string) {
+  let hash = 5381;
+  for (let i = 0; i < question.length; i += 1) {
+    hash = ((hash << 5) + hash + question.charCodeAt(i)) >>> 0;
+  }
+  return hash.toString(36);
 }
 
 function getFontSize(question: string) {
@@ -85,24 +100,7 @@ function getGradientColour(index: number, total: number) {
   return colours[colourIndex];
 }
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ slug: string }> }
-) {
-  const { slug: rawSlug } = await context.params;
- const slug = rawSlug.replace(/^\/+/, "").replace(/\.png$/, "").trim();
-
-  const supabase = getSupabaseServerClient();
-
-const { data, error } = await supabase
-  .from("polls")
-  .select("id, question, slug")
-  .eq("slug", slug)
-  .maybeSingle();
-
-const question = error
-  ? `OG error: ${error.message}`
-  : data?.question || `Poll not found: ${slug}`;
+function renderOgImage(question: string, requestUrl: string) {
   const lines = splitQuestion(question);
   const fontSize = getFontSize(question);
   const flattenedWords = lines.flat();
@@ -120,7 +118,7 @@ const question = error
         }}
       >
 <img
-  src={new URL("/og-bg.png", request.url).toString()}
+  src={new URL("/og-bg.png", requestUrl).toString()}
   width="1200"
   height="630"
   style={{
@@ -208,10 +206,87 @@ textShadow: "0 3px 10px rgba(0,0,0,0.45)",
 {
   width: 1200,
   height: 630,
-  headers: {
-    "Cache-Control": "public, max-age=2592000, s-maxage=2592000, stale-while-revalidate=604800",
-    "X-Robots-Tag": "noindex",
-  },
 }
   );
+}
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ slug: string }> }
+) {
+  const { slug: rawSlug } = await context.params;
+ const slug = rawSlug.replace(/^\/+/, "").replace(/\.png$/, "").trim();
+
+  const supabase = getSupabaseServerClient();
+
+const { data, error } = await supabase
+  .from("polls")
+  .select("id, question, slug, og_image_url")
+  .eq("slug", slug)
+  .maybeSingle();
+
+const question = error
+  ? `OG error: ${error.message}`
+  : data?.question || `Poll not found: ${slug}`;
+
+  // Serve the stored static image when it exists: fast for share crawlers in
+  // any region, including the first share right after a poll is created.
+  if (!error && data) {
+    const objectPath = `${slug}-${hashQuestion(question)}.png`;
+    const publicUrl = `${process.env
+      .NEXT_PUBLIC_SUPABASE_URL!}/storage/v1/object/public/${OG_BUCKET}/${objectPath}`;
+
+    // The column is written only after the upload completes, so a stored URL
+    // means the file is in place. A stale column from before question edits is
+    // handled below: a mismatch just re-renders and replaces it.
+    if (data.og_image_url === publicUrl) {
+      return NextResponse.redirect(publicUrl, {
+        status: 302,
+        headers: {
+          "Cache-Control": REDIRECT_CACHE_CONTROL,
+          "X-Robots-Tag": "noindex",
+          "X-OG-Stored": "1",
+        },
+      });
+    }
+
+    const png = await renderOgImage(question, request.url).arrayBuffer();
+
+    let stored = false;
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from(OG_BUCKET)
+        .upload(objectPath, png, {
+          contentType: "image/png",
+          cacheControl: "3600",
+          upsert: true,
+        });
+
+      if (!uploadError) {
+        const { error: linkError } = await supabase
+          .from("polls")
+          .update({ og_image_url: publicUrl })
+          .eq("id", data.id);
+        stored = !linkError;
+      }
+    } catch {
+      // Storing is best-effort; the freshly rendered image is still returned.
+    }
+
+    return new Response(png, {
+      headers: {
+        "Content-Type": "image/png",
+        "Cache-Control": REDIRECT_CACHE_CONTROL,
+        "X-Robots-Tag": "noindex",
+        // Writers wait on this header to know the static image is ready.
+        ...(stored ? { "X-OG-Stored": "1" } : {}),
+      },
+    });
+  }
+
+  const rendered = renderOgImage(question, request.url);
+  rendered.headers.set("Cache-Control", ERROR_CACHE_CONTROL);
+  rendered.headers.set("X-Robots-Tag", "noindex");
+  return rendered;
 }
