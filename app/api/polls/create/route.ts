@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  prepareOgImage,
+  retryOgPreparationAfterResponse,
+} from "@/lib/og-prepare";
 
 type CreatePollPayload = {
   email?: string | null;
@@ -403,18 +407,16 @@ const { data: insertedPoll, error: pollInsertError } = await supabaseAdmin
       }
     }
 
-await Promise.race([
-  fetch(`${baseUrl}/api/og/${slug}.png`),
-  new Promise((resolve) => setTimeout(resolve, 1500)),
-]).catch(() => {});
-
-fetch(`${baseUrl}/api/og/${slug}.png`).catch(() => {});
+// Make sure the share image is rendered and stored before the link is used.
+const ogReady = await prepareOgImage(baseUrl, slug);
+if (!ogReady) retryOgPreparationAfterResponse(baseUrl, slug);
 
     return NextResponse.json({
       pollUrl,
       slug,
       shareText: makeShareText(question, pollUrl),
       emailSent,
+      ogReady,
     });
   } catch (error) {
     return NextResponse.json(
