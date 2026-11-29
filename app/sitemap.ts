@@ -19,33 +19,43 @@ function getSupabaseServerClient() {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const supabase = getSupabaseServerClient();
 
-  const { data: polls } = await supabase
-    .from("polls")
-    .select("slug, created_at")
-    .eq("is_private", false)
-    .eq("is_publicly_listed", true)
-    .order("created_at", { ascending: false });
+  const polls: { slug: string }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("polls")
+      .select("slug, created_at")
+      .eq("is_private", false)
+      .eq("is_publicly_listed", true)
+      .order("created_at", { ascending: false })
+      .order("slug", { ascending: true })
+      .range(from, from + 999);
+    if (error || !data) break;
+    polls.push(...data);
+    if (data.length < 1000) break;
+  }
 
   const staticPages: MetadataRoute.Sitemap = [
     {
       url: SITE_URL,
-      lastModified: new Date(),
       changeFrequency: "daily",
       priority: 1,
     },
     {
       url: `${SITE_URL}/submit-poll`,
-      lastModified: new Date(),
       changeFrequency: "weekly",
       priority: 0.8,
     },
+    ...["about", "guidelines", "contact", "privacy", "terms"].map((p) => ({
+      url: `${SITE_URL}/${p}`,
+      changeFrequency: "monthly" as const,
+      priority: 0.4,
+    })),
   ];
 
-  const pollPages: MetadataRoute.Sitemap = (polls || [])
+  const pollPages: MetadataRoute.Sitemap = polls
   .filter((poll) => /^[a-z0-9-]+$/i.test(poll.slug || ""))
   .map((poll) => ({
     url: `${SITE_URL}/poll/${encodeURIComponent(poll.slug)}`,
-    lastModified: poll.created_at ? new Date(poll.created_at) : new Date(),
     changeFrequency: "weekly",
     priority: 0.7,
   }));
