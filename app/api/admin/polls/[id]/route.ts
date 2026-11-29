@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  prepareOgImage,
+  retryOgPreparationAfterResponse,
+} from "@/lib/og-prepare";
+
+function getAppBaseUrl() {
+  return process.env.APP_BASE_URL || "https://www.pollandsee.com";
+}
 
 type PollOptionUpdate = {
   id?: number | null;
@@ -300,11 +308,19 @@ export async function PATCH(
       return NextResponse.json({ error: "Could not update poll." }, { status: 500 });
     }
 
+    // The OG image renders the question, so content or slug changes need a re-render.
+    let ogReady: boolean | null = null;
+    if ("question" in updates || "slug" in updates) {
+      ogReady = await prepareOgImage(getAppBaseUrl(), pollData.slug);
+      if (!ogReady) retryOgPreparationAfterResponse(getAppBaseUrl(), pollData.slug);
+    }
+
     return NextResponse.json({
       poll: {
         ...pollData,
         options: optionsData || [],
       },
+      ...(ogReady === null ? {} : { ogReady }),
     });
   } catch {
     return NextResponse.json({ error: "Could not update poll." }, { status: 500 });
