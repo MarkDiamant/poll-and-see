@@ -1,3 +1,14 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "About Poll & See",
+  description:
+    "Poll & See is a simple way to ask questions and see what people really think. Create a poll in seconds, share the link and watch results update instantly.",
+  alternates: {
+    canonical: "https://www.pollandsee.com/about",
+  },
+};
+
 import Link from "next/link";
 import Footer from "@/components/Footer";
 import SiteHeader from "@/components/SiteHeader";
