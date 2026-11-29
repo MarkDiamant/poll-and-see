@@ -33,13 +33,31 @@ const slug = rawSlug.replace(/^\/+/, "");
     .eq("slug", cleanSlug)
     .maybeSingle();
 
+// No poll row: no canonical, no social tags, just noindex (the page itself is a 404).
+if (!data) {
+  return {
+    title: "Poll & See",
+    robots: { index: false, follow: false },
+  };
+}
+
 const title = data?.question
   ? `${data.question} | Poll & See`
   : "Poll & See";
 
-const description = "Vote on this poll and see what others think. Anonymous and instant results.";
+const description = data?.question
+  ? `${data.question} Vote anonymously and see what others think, with instant results, on Poll & See.`
+  : "Vote on this poll and see what others think. Anonymous and instant results.";
 
-const encodedSlug = encodeURIComponent(cleanSlug);
+// The route param arrives percent-encoded; decode once so the canonical is
+// not double encoded.
+let canonicalSlug = cleanSlug;
+try {
+  canonicalSlug = decodeURIComponent(cleanSlug);
+} catch {
+  canonicalSlug = cleanSlug;
+}
+const encodedSlug = encodeURIComponent(canonicalSlug);
 // Prefer the pre-rendered static image (fast for share crawlers on the very
 // first share); the dynamic route renders and stores it lazily when missing.
 const imageUrl =
