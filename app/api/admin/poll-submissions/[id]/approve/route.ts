@@ -1,5 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import {
+  prepareOgImage,
+  retryOgPreparationAfterResponse,
+} from "@/lib/og-prepare";
+
+function getAppBaseUrl() {
+  return process.env.APP_BASE_URL || "https://www.pollandsee.com";
+}
+
+// Render and store the share image before the approval completes, so the live
+// link previews with its image on the very first share.
+async function prepareOgForSlug(slug: string | null | undefined) {
+  const ogReady = await prepareOgImage(getAppBaseUrl(), slug);
+  if (!ogReady) retryOgPreparationAfterResponse(getAppBaseUrl(), slug);
+  return ogReady;
+}
 
 type SubmissionRow = {
   id: number;
@@ -120,7 +136,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       if (typedSubmission.email && updatedPoll.slug) await sendApprovedEmail({ to: typedSubmission.email, pollUrl: `https://www.pollandsee.com/poll/${updatedPoll.slug}` });
       const { error: preserveSubmissionError } = await supabaseAdmin.from("poll_submissions").update({ status: "ready" }).eq("id", submissionId);
       if (preserveSubmissionError) return NextResponse.json({ error: "Poll approved, but submission status could not be updated." }, { status: 500 });
-      return NextResponse.json({ poll: updatedPoll });
+      const ogReady = await prepareOgForSlug(updatedPoll.slug);
+      return NextResponse.json({ poll: updatedPoll, ogReady });
     }
 
     const slug = await generateUniqueSlug(supabaseAdmin);
@@ -131,7 +148,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     if (typedSubmission.email && insertedPoll.slug) await sendApprovedEmail({ to: typedSubmission.email, pollUrl: `https://www.pollandsee.com/poll/${insertedPoll.slug}` });
     const { error: preserveSubmissionError } = await supabaseAdmin.from("poll_submissions").update({ status: "ready", poll_id: insertedPoll.id }).eq("id", submissionId);
     if (preserveSubmissionError) return NextResponse.json({ error: "Poll created, but submission status could not be updated." }, { status: 500 });
-    return NextResponse.json({ poll: insertedPoll });
+    const ogReady = await prepareOgForSlug(insertedPoll.slug);
+    return NextResponse.json({ poll: insertedPoll, ogReady });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not approve submission." }, { status: 500 });
   }
